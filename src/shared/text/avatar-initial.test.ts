@@ -6,10 +6,12 @@ describe('avatarInitialFor', () => {
     expect(avatarInitialFor('🎉 Kai')).toBe('K')
     expect(avatarInitialFor('𠮷野家')).toBe('𠮷')
     expect(avatarInitialFor('  bob')).toBe('b')
+    expect(avatarInitialFor('½ Alice')).toBe('A')
   })
 
   it('returns undefined when there is no letter or digit', () => {
     expect(avatarInitialFor('🎉')).toBeUndefined()
+    expect(avatarInitialFor('½')).toBeUndefined()
     expect(avatarInitialFor('')).toBeUndefined()
     expect(avatarInitialFor(null)).toBeUndefined()
     expect(avatarInitialFor(undefined)).toBeUndefined()
