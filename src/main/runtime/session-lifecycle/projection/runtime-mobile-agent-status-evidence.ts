@@ -1,6 +1,7 @@
 import { AGENT_STATUS_STALE_AFTER_MS } from '../../../../shared/agent-status/contracts/agent-status-freshness'
 import type { AgentStatusEntry } from '../../../../shared/agent-status/contracts/agent-status-types'
 import { foldMainAgentWithRowChildWork } from '../../../../shared/agent-hook-listener/state/agent-hook-row-child-work-fold'
+import { agentLaunchExitFailure } from '../../../../shared/agent-status/lifecycle/agent-launch-exit-failure'
 
 import { terminalTitleBlocksExplicitAgentStatus } from '../../workspaces/process-listing/runtime-worktree-status-projection'
 
@@ -97,6 +98,10 @@ export function demoteRuntimeMobileAgentStatus(
     delete completedStatus.terminalTitle
     return completedStatus
   }
+  const exitFailure = agentLaunchExitFailure(
+    pty?.lastExitCode,
+    pty?.lastAgentStatusStartedAtEpochMs ?? status.stateStartedAt
+  )
   return {
     state: 'done',
     prompt: '',
@@ -106,6 +111,7 @@ export function demoteRuntimeMobileAgentStatus(
         ? Math.max(status.updatedAt, ptyStatusEvidenceAt(pty, pty.lastOscTitleEpochMs))
         : status.updatedAt,
     stateStartedAt: pty?.lastAgentStatusStartedAtEpochMs ?? status.stateStartedAt,
+    ...(exitFailure ? { mainAgent: exitFailure } : {}),
     paneKey: status.paneKey,
     stateHistory: [],
     agentType: status.agentType,

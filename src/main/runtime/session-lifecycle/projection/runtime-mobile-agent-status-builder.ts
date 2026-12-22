@@ -17,12 +17,14 @@ import {
   resolveRuntimeHookLiveAgentRow,
   selectRuntimeHookAgentRowForPane
 } from './runtime-mobile-agent-status-projection'
-import type {
-  RuntimeLeafRecord,
-  RuntimePtyWorktreeRecord
-} from '../../terminal/records/runtime-terminal-state-records'
+import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
 import type { RuntimeAgentRowSnapshot } from '../../workspaces/process-listing/runtime-hook-agent-row-selection'
 import { restatedShownDone } from './restated-shown-done'
+import {
+  mobileLaunchExitFailure,
+  newestHookRow,
+  type RuntimeMobileAgentStatusHost
+} from './runtime-mobile-agent-status-support'
 import { restatedSegmentAgentType } from './restated-segment-agent-type'
 import {
   classifyAgentTitle,
@@ -31,15 +33,7 @@ import {
   terminalTitleBlocksExplicitAgentStatus
 } from '../../workspaces/process-listing/runtime-worktree-status-projection'
 
-export type RuntimeMobileAgentStatusHost = {
-  getPaneKey(tab: RuntimeMobileSessionTerminalTab): string
-  getLeaf(tab: RuntimeMobileSessionTerminalTab): RuntimeLeafRecord | null
-  getTrackedTitle(ptyId: string | null): string | null
-  /** Wall clock of the PTY's latest live OSC title; seeded restore titles leave it unset. */
-  getPtyTitleObservedAtEpochMs?(ptyId: string | null): number | null
-  /** When main started the PTY's current process; null when it attached to a running one. */
-  getPtyProcessStartedAtEpochMs?(ptyId: string): number | null
-}
+export type { RuntimeMobileAgentStatusHost } from './runtime-mobile-agent-status-support'
 
 export function buildRuntimeMobileAgentStatus(
   pty: RuntimePtyWorktreeRecord | null,
@@ -277,10 +271,12 @@ export function buildRuntimeMobileAgentStatus(
       : pty?.lastAgentStatus === 'permission'
         ? 'blocked'
         : 'done'
+  // A launch that exits before any real agent report (e.g. command not found) is a failure, not a completed turn.
+  const exitFailure = mobileLaunchExitFailure(pty, state, evidenceAt, hookRows)
   // Why: with no working title since the shown Done, this Done is the agent quitting or
   // relaunching, not a new turn end (#46569); restate it so clients don't announce it again.
   const restatedDone =
-    state === 'done'
+    state === 'done' && !exitFailure
       ? restatedShownDone(shownSegment, pty?.lastAgentStatusWorkingStartedAtEpochMs ?? null)
       : null
   const statedAgentType =
@@ -292,6 +288,7 @@ export function buildRuntimeMobileAgentStatus(
   const atRest =
     state === 'done' &&
     !restatedDone &&
+    !exitFailure &&
     pty?.lastAgentStatusEndedTurn !== true &&
     (!shownState || shownState === 'done')
   return {
@@ -301,6 +298,7 @@ export function buildRuntimeMobileAgentStatus(
       updatedAt: pty ? ptyStatusEvidenceAt(pty, evidenceAt) : evidenceAt,
       stateStartedAt: pty?.lastAgentStatusStartedAtEpochMs ?? evidenceAt,
       ...restatedDone,
+      ...(exitFailure ? { mainAgent: exitFailure } : {}),
       ...(atRest ? { sessionBoundary: true } : {}),
       paneKey,
       ...(terminalHandle ? { terminalHandle } : {}),
@@ -323,11 +321,4 @@ export function buildRuntimeMobileAgentStatus(
       ...providerSession
     }
   }
-}
-
-function newestHookRow(rows: readonly AgentStatusIpcPayload[]): AgentStatusIpcPayload | null {
-  return rows.reduce<AgentStatusIpcPayload | null>(
-    (newest, row) => (!newest || row.receivedAt > newest.receivedAt ? row : newest),
-    null
-  )
 }

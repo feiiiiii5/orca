@@ -24,6 +24,10 @@ import type {
   RuntimePtyWorktreeRecord
 } from '../../terminal/records/runtime-terminal-state-records'
 import { codexAsyncQuestionOutlivesWorkingTitle } from './codex-async-question-title-hold'
+import {
+  agentLaunchExitFailure,
+  withAgentLaunchExitFailure
+} from '../../../../shared/agent-status/lifecycle/agent-launch-exit-failure'
 
 export function renewRuntimeMobileAgentStatusFromPtyTitle(
   status: AgentStatusEntry | null,
@@ -33,6 +37,8 @@ export function renewRuntimeMobileAgentStatusFromPtyTitle(
   if (!status || !pty) {
     return status
   }
+  // A launch placeholder (no real turn verdict) whose process exited non-zero must read as failed, not done.
+  status = withAgentLaunchExitFailure(status, pty.lastExitCode)
   // Same-class Claude title repaints can postdate a fresh permission hook without
   // contradicting it; only a working or released-pane title retires the question (#11761).
   if (
@@ -84,30 +90,37 @@ export function renewRuntimeMobileAgentStatusFromPtyTitle(
     state: AgentStatusEntry['state'],
     updatedAt: number,
     stateStartedAt: number
-  ): AgentStatusEntry => ({
-    state,
-    prompt: '',
-    updatedAt,
-    stateStartedAt,
-    paneKey: status.paneKey,
-    stateHistory: [],
-    ...(status.agentType ? { agentType: status.agentType } : {}),
-    // The model outlives the turn, not the agent: a shell title means it quit (#26191).
-    ...(terminalTitleBlocksExplicitAgentStatus(pty.lastOscTitle)
-      ? {}
-      : {
-          ...(status.model ? { model: status.model } : {}),
-          ...(status.modelSwitchCommand ? { modelSwitchCommand: status.modelSwitchCommand } : {})
-        }),
-    ...(status.terminalHandle ? { terminalHandle: status.terminalHandle } : {}),
-    ...(status.orchestration ? { orchestration: status.orchestration } : {}),
-    ...(status.worktreeId ? { worktreeId: status.worktreeId } : {}),
-    ...(status.tabId ? { tabId: status.tabId } : {}),
-    ...(status.terminalTitle ? { terminalTitle: status.terminalTitle } : {}),
-    ...(status.providerSession ? { providerSession: status.providerSession } : {}),
-    ...(status.orcaSessionId !== undefined ? { orcaSessionId: status.orcaSessionId } : {}),
-    ...(state === 'done' ? completedTurnFields(status) : {})
-  })
+  ): AgentStatusEntry => {
+    const exitFailure =
+      state === 'done' && status.interrupted !== true
+        ? agentLaunchExitFailure(pty.lastExitCode, stateStartedAt)
+        : null
+    return {
+      state,
+      prompt: '',
+      updatedAt,
+      stateStartedAt,
+      ...(exitFailure ? { mainAgent: exitFailure } : {}),
+      paneKey: status.paneKey,
+      stateHistory: [],
+      ...(status.agentType ? { agentType: status.agentType } : {}),
+      // The model outlives the turn, not the agent: a shell title means it quit (#26191).
+      ...(terminalTitleBlocksExplicitAgentStatus(pty.lastOscTitle)
+        ? {}
+        : {
+            ...(status.model ? { model: status.model } : {}),
+            ...(status.modelSwitchCommand ? { modelSwitchCommand: status.modelSwitchCommand } : {})
+          }),
+      ...(status.terminalHandle ? { terminalHandle: status.terminalHandle } : {}),
+      ...(status.orchestration ? { orchestration: status.orchestration } : {}),
+      ...(status.worktreeId ? { worktreeId: status.worktreeId } : {}),
+      ...(status.tabId ? { tabId: status.tabId } : {}),
+      ...(status.terminalTitle ? { terminalTitle: status.terminalTitle } : {}),
+      ...(status.providerSession ? { providerSession: status.providerSession } : {}),
+      ...(status.orcaSessionId !== undefined ? { orcaSessionId: status.orcaSessionId } : {}),
+      ...(state === 'done' ? completedTurnFields(status) : {})
+    }
+  }
   const titleConfirmsState =
     (pty.lastAgentStatus === 'working' && status.state === 'working') || titleConfirmsWait
   if (!titleConfirmsState) {
