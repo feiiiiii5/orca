@@ -37,7 +37,6 @@ import { orchestrationMailNotice } from '../../../shared/agent-session/journal/a
 import { AcpSessionDispatchGates } from './acp-dispatch-gates'
 
 type SessionAdapter = adapterTypes.StructuredAgentSessionAdapter
-type SetOptionInput = adapterTypes.StructuredAgentSessionSetOptionInput
 type DispatchOutcome = adapterTypes.AgentSessionDispatchOutcome
 
 export class AcpStructuredSessionAdapter implements SessionAdapter {
@@ -251,7 +250,7 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
   answerPrompt: SessionAdapter['answerPrompt'] = (input) =>
     this.live(input.sessionId).prompts.answer(input)
 
-  setOption = (input: SetOptionInput) => {
+  setOption = (input: adapterTypes.StructuredAgentSessionSetOptionInput) => {
     const s = this.live(input.sessionId)
     const onSwitch = () => reportAcpModelOptionSwitch(s, this.deps.onEvent)
     // Bound option writes so they cannot hold the session queue indefinitely.
@@ -263,7 +262,7 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
   private writeBound = (session: AcpStructuredSession, signal?: AbortSignal) =>
     acpOptionWriteBound(this.deps, session, signal, (e) => this.children.connectionLost(session, e))
 
-  canSetOptionWhileIdle = (input: SetOptionInput): boolean =>
+  canSetOptionWhileIdle = (input: adapterTypes.StructuredAgentSessionSetOptionInput): boolean =>
     childState.canSetAcpOptionWhileIdle(this.children.sessions.get(input.sessionId), input)
 
   readOptions = async (input: { sessionId: string; fence: number }) =>
@@ -304,6 +303,8 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
   relayOpenWork = (id: string) => relayWork.acpChildRelayOpenWork(this.session(id), this.now())
   keptLaunchOutgrown = (id: string, o: boolean, w: () => Promise<boolean>) =>
     relayWork.acpChildKeptLaunchOutgrown(this.session(id), o, w, this.deps.backgroundCompaction)
+
+  requiresCliUpgradeRestart = childState.acpCliUpgradeRestart(() => this.children.sessions)
 
   endedBeforeAcquire = (sessionId: string, generation: string): boolean =>
     this.children.endedBeforeAcquire.get(sessionId) === generation

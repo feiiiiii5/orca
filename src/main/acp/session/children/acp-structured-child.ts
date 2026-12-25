@@ -1,10 +1,19 @@
+import type { CommandStampInput } from '../../../native-chat/agent-model-catalog/agent-command-paths'
+import { agentExecutableStamp } from '../../../native-chat/agent-model-catalog/agent-model-catalog-input-stamp'
+import {
+  resolveProviderChildEnv,
+  type ProviderProcessLaunch
+} from '../../../provider-process/provider-process-launch'
 import type { AgentChatPermissionChoice } from '../../../../shared/agent-launch/permissions/agent-chat-permission-mode'
 import type { SubmissionRejectionFact } from '../../../../shared/agent-session/failures/agent-session-failure'
 import type {
   StructuredAgentSessionProviderOpenInput,
   StructuredAgentSessionProviderOpenResult
 } from '../../../native-chat/agent-session-wire/startup/structured-agent-session-provider-open-contract'
-import type { StructuredAgentSessionSetOptionInput } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
+import type {
+  StructuredAgentSessionAdapter,
+  StructuredAgentSessionSetOptionInput
+} from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import { isAutoPermissionOmitted } from '../../launch/acp-launch-permission-modes'
 import { acpRunningPermission } from '../../options/acp-live-permission-mode'
 import { AcpAgentError } from '../../transport/acp-errors'
@@ -61,9 +70,54 @@ export type AcpStructuredChild = Pick<
   authRetired?: boolean
   /** OpenCode 2.3.1+ background compaction setting applied at spawn (absent for kept reattaches). */
   backgroundCompactionApplied?: boolean
+  launchedCli?: { input: CommandStampInput; stamp: string }
   closing?: Promise<boolean>
   releaseSpawnWindow?: () => void
   dispose: () => void
+}
+
+/** Only the dedicated, directly spawned Agy process has this installed-executable identity. */
+export async function withAcpLaunchedCli<T extends { prefixArgs: readonly string[] }>(
+  spawning: T,
+  launch: ProviderProcessLaunch & { cwd: string }
+): Promise<T & Pick<AcpStructuredChild, 'launchedCli'>> {
+  const { PATH, Path } = resolveProviderChildEnv(launch, process.env)
+  const input = {
+    command: launch.command,
+    prefixArgs: spawning.prefixArgs,
+    cwd: launch.cwd,
+    env: { PATH, Path }
+  }
+  const stamp = await agentExecutableStamp(input).catch(() => null)
+  return stamp === null ? spawning : { ...spawning, launchedCli: { input, stamp } }
+}
+
+export function acpCliUpgradeRestart(
+  readSessions: () => ReadonlyMap<string, AcpStructuredChild>
+): NonNullable<StructuredAgentSessionAdapter['requiresCliUpgradeRestart']> {
+  return async (sessionId, fence, owesWork) => {
+    const sessions = readSessions()
+    const session = sessions.get(sessionId)
+    if (
+      !isAcpReadySession(session) ||
+      session.fence !== fence ||
+      session.ended ||
+      session.closeRequested ||
+      !session.launchedCli
+    ) {
+      return false
+    }
+    const { input, stamp } = session.launchedCli
+    const observed = await agentExecutableStamp(input).catch(() => null)
+    return (
+      observed !== null &&
+      observed !== stamp &&
+      !(await owesWork()) &&
+      sessions.get(sessionId) === session &&
+      !session.ended &&
+      !session.closeRequested
+    )
+  }
 }
 
 export function readWindowsPathext(env: Readonly<Record<string, string>>): string | undefined {
@@ -71,11 +125,19 @@ export function readWindowsPathext(env: Readonly<Record<string, string>>): strin
 }
 
 export function acpSpawnedChildFields(
-  launch: { visualsScratchFolder?: string; backgroundCompactionApplied?: boolean },
+  launch: {
+    visualsScratchFolder?: string
+    backgroundCompactionApplied?: boolean
+    launchedCli?: AcpStructuredChild['launchedCli']
+  },
   kept: unknown
-): Pick<AcpStructuredChild, 'visualsScratchFolder' | 'backgroundCompactionApplied'> {
+): Pick<
+  AcpStructuredChild,
+  'visualsScratchFolder' | 'backgroundCompactionApplied' | 'launchedCli'
+> {
   return {
     ...(launch.visualsScratchFolder ? { visualsScratchFolder: launch.visualsScratchFolder } : {}),
+    ...(!kept && launch.launchedCli ? { launchedCli: launch.launchedCli } : {}),
     ...(!kept && launch.backgroundCompactionApplied !== undefined
       ? { backgroundCompactionApplied: launch.backgroundCompactionApplied }
       : {})

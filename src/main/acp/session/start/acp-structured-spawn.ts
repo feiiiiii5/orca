@@ -26,7 +26,7 @@ import { withAcpUrlElicitation } from '../../requests/acp-url-elicitation'
 import { acpSharedToolLaunch } from '../acp-shared-tool-launch'
 import type { AcpStructuredSessionAdapterDeps } from '../acp-structured-session-adapter-deps'
 import { acpRunRequests } from '../acp-tool-free-run'
-import type { AcpStructuredChild } from '../children/acp-structured-child'
+import { withAcpLaunchedCli, type AcpStructuredChild } from '../children/acp-structured-child'
 import type { AcpSharedServerPool } from '../../shared-server/acp-shared-server-pool'
 
 type SpawnSlot = Pick<AcpSessionLaneSlot, 'lane' | 'reattaching' | 'history'> &
@@ -59,7 +59,7 @@ export async function spawnAcpStructuredConnection(input: {
   sharedServers?: AcpSharedServerPool
 }): Promise<{
   connection: AcpStructuredConnection
-  launch: AcpStructuredLaunch
+  launch: AcpStructuredLaunch & Pick<AcpStructuredChild, 'launchedCli'>
   relayed: AcpRelayedProcess | null
   sharedTools: ReturnType<ReturnType<typeof acpSharedToolLaunch>['take']>
   launchPermission: Awaited<ReturnType<typeof keptAcpLaunchPermission>>
@@ -172,7 +172,7 @@ export async function spawnAcpStructuredConnection(input: {
             input.onExit(session)
           }
         }
-        let spawnedLaunch = launch
+        let spawnedLaunch: AcpStructuredLaunch & Pick<AcpStructuredChild, 'launchedCli'> = launch
         const connection = await shared.beforeSpawn(
           connectAcpWithSpawnAdmission(relayed ? undefined : admit, launch.release, async () => {
             const cwd = processCwd ?? (await resolveProcessCwd())
@@ -267,10 +267,11 @@ export async function spawnAcpStructuredConnection(input: {
             } else {
               const connect =
                 preflighted ?? (await acpLaunchConnect(deps, spawning, closedBeforeSpawn))
-              opened = shared.connecting(connect)(
-                { ...processLaunch, args: spawning.args, cwd },
-                connectionOptions
-              )
+              const directLaunch = { ...processLaunch, args: spawning.args, cwd }
+              if (spec.agent === 'antigravity' && !relayed) {
+                spawnedLaunch = await withAcpLaunchedCli(spawning, directLaunch)
+              }
+              opened = shared.connecting(connect)(directLaunch, connectionOptions)
             }
             if (!spec.permissionModeConfig) {
               input.options.applied.set('permissionMode', fullAccess ? 'full-access' : 'ask')

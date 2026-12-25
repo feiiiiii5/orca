@@ -1,3 +1,4 @@
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -46,7 +47,7 @@ afterEach(async () => {
   }
 })
 
-async function openAntigravityChat(prepare: () => Promise<AgyPreparedLogin>) {
+async function openAntigravityChat(prepare: () => Promise<AgyPreparedLogin>, command?: string) {
   const spec = {
     ...acpLaunchSpecFor('antigravity')!,
     resumePreference: 'resume' as const,
@@ -60,7 +61,7 @@ async function openAntigravityChat(prepare: () => Promise<AgyPreparedLogin>) {
     const id = input?.identity?.providerHandle?.nativeId
     return {
       spec,
-      command: spec.command,
+      command: command ?? spec.command,
       prefixArgs: [],
       args: [],
       cwd: tmpdir(),
@@ -117,10 +118,10 @@ async function openAntigravityChat(prepare: () => Promise<AgyPreparedLogin>) {
     await rig.dispose()
     agents.forEach((scripted) => scripted.close())
   })
-  const request = async (target: AcpScriptedAgent, method: string) => {
+  const request = async (target: AcpScriptedAgent, method: string, count = 1) => {
     const frames = () => target.frames.filter((frame) => frame.method === method)
-    await vi.waitFor(() => expect(frames(), JSON.stringify(target.frames)).toHaveLength(1))
-    return frames()[0]!
+    await vi.waitFor(() => expect(frames(), JSON.stringify(target.frames)).toHaveLength(count))
+    return frames()[count - 1]!
   }
   return { rig, agents, request }
 }
@@ -181,3 +182,43 @@ it.each([
     }
   }
 )
+
+// A CLI upgrade must not strand the old child or lose its native conversation.
+it('resumes an upgraded Antigravity executable only after its current turn settles', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orca-agy-upgrade-'))
+  disposals.push(() => rm(root, { recursive: true, force: true }))
+  const executable = join(root, process.platform === 'win32' ? 'agy.exe' : 'agy')
+  await writeFile(executable, Buffer.from([0, 1]), { mode: 0o755 })
+  const { rig, agents, request } = await openAntigravityChat(
+    async () => ({ key: '', target: '' }),
+    executable
+  )
+  expect(await rig.send('First prompt').result).toMatchObject({ ok: true })
+  await vi.waitFor(() => expect(agents).toHaveLength(1))
+  const first = await request(agents[0]!, PROMPT)
+  await rename(executable, `${executable}.old`)
+  await writeFile(executable, Buffer.from([0, 2, 3]), { mode: 0o755 })
+  expect(await rig.send('Next prompt', 'queue-if-active').result).toMatchObject({ ok: true })
+  expect(agents).toHaveLength(1)
+  agents[0]!.reply(first, { stopReason: 'end_turn' })
+  await vi.waitFor(() => expect(agents).toHaveLength(2))
+  const resume = await request(agents[1]!, 'session/resume')
+  expect(resume.params).toMatchObject({ sessionId: SESSION })
+  const next = await request(agents[1]!, PROMPT)
+  expect(next.params).toMatchObject({
+    sessionId: SESSION,
+    prompt: [{ type: 'text', text: 'Next prompt' }]
+  })
+  const fence = rig.store.getRecord(HOST_TEST_SESSION)!.lease.runtimeFence
+  expect(await rig.send('Unchanged executable', 'queue-if-active', { fence }).result).toMatchObject(
+    { ok: true }
+  )
+  agents[1]!.reply(next, { stopReason: 'end_turn' })
+  const third = await request(agents[1]!, PROMPT, 2)
+  expect(third.params).toMatchObject({
+    sessionId: SESSION,
+    prompt: [{ type: 'text', text: 'Unchanged executable' }]
+  })
+  expect(agents).toHaveLength(2)
+  agents[1]!.reply(third, { stopReason: 'end_turn' })
+})
