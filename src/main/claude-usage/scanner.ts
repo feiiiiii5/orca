@@ -45,7 +45,8 @@ type ClaudeUsageFilePlan = {
 async function planClaudeUsageFile(
   filePath: string,
   previous: ClaudeUsagePersistedFile | undefined,
-  resumable: ReadonlySet<ClaudeUsagePersistedFile>
+  resumable: ReadonlySet<ClaudeUsagePersistedFile>,
+  timeZone: string
 ): Promise<ClaudeUsageFilePlan> {
   const fileInfo = await getClaudeUsageProcessedFileStat(filePath)
   const validProjection =
@@ -54,7 +55,8 @@ async function planClaudeUsageFile(
     Array.isArray(previous.dailyAggregates) &&
     Array.isArray(previous.ownedDedupeKeys) &&
     typeof previous.hasDeferredClaims === 'boolean' &&
-    previous.projectionVersion === CLAUDE_USAGE_PROJECTION_VERSION
+    previous.projectionVersion === CLAUDE_USAGE_PROJECTION_VERSION &&
+    previous.projectionTimeZone === timeZone
   const previousId = previous?.physicalFileId ?? previous?.parseResumeState?.physicalFileId
   const reusable = Boolean(
     validProjection &&
@@ -94,6 +96,7 @@ export async function scanClaudeUsageFiles(
   sessions: ClaudeUsageSession[]
   dailyAggregates: ClaudeUsageDailyAggregate[]
 }> {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const files = await listClaudeTranscriptFiles(profileDirs)
   const normalized = normalizeClaudeUsageSourceFiles(previousProcessedFiles, verifiedSources)
   previousProcessedFiles = normalized.processedFiles
@@ -103,7 +106,9 @@ export async function scanClaudeUsageFiles(
   for (let index = 0; index < files.length; index += FILE_SCAN_BATCH_SIZE) {
     const batch = files.slice(index, index + FILE_SCAN_BATCH_SIZE)
     const batchPlans = await Promise.all(
-      batch.map((path) => planClaudeUsageFile(path, previousByPath.get(path), normalized.resumable))
+      batch.map((path) =>
+        planClaudeUsageFile(path, previousByPath.get(path), normalized.resumable, timeZone)
+      )
     )
     for (const [offset, plan] of batchPlans.entries()) {
       plans.set(batch[offset], plan)
@@ -171,6 +176,7 @@ export async function scanClaudeUsageFiles(
         ownerByKey.set(key, path)
         return true
       },
+      timeZone,
       previous
     )
     const retainedKeys = new Set(projected.ownedDedupeKeys)
@@ -265,6 +271,7 @@ export async function scanClaudeUsageFiles(
           ownerByKey.set(key, ownerPath)
           return true
         },
+        timeZone,
         undefined,
         updates
       )

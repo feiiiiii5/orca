@@ -92,6 +92,8 @@ export type ClaudeUsagePersistedFile = ClaudeUsageProcessedFile & {
   parseResumeState?: ClaudeUsageParseResumeState | null
   /** Reparse if this differs from CLAUDE_USAGE_PROJECTION_VERSION. */
   projectionVersion?: number
+  /** Local calendar used to group this projection's daily rows, including append checkpoints. */
+  projectionTimeZone?: string
 }
 
 export type ClaudeUsageParsedTurn = {

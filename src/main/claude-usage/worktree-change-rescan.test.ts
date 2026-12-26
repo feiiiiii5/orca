@@ -175,3 +175,55 @@ it('updates checkpointed (>12KB) owner projections with deferred maxima and keep
     cached.sources.find((file) => file.path === owner)
   )
 })
+
+it('rebuilds saved daily rows and append checkpoints after a timezone change', async () => {
+  const file = join(directory, 'timezone.jsonl')
+  const lines = Array.from({ length: 70 }, (_, index) =>
+    turn('s', index + 1, 10).replace('T12:00:', 'T00:30:')
+  ).join('')
+  await writeFile(file, lines)
+  vi.mocked(listClaudeTranscriptFiles).mockResolvedValue([file])
+  const ref = {
+    path: join(directory, 'timezone-cache.json'),
+    schemaVersion: 7,
+    worktreeFingerprint: '[]'
+  }
+  const days = (r: Awaited<ReturnType<typeof scanClaudeUsageFiles>>) =>
+    r.dailyAggregates.map((day) => [day.day, day.inputTokens])
+  try {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    const original = await scanClaudeUsageFiles([], [], undefined, [])
+    expect(days(original)).toEqual([['2026-10-08', 700]])
+    await writeClaudeUsageSourceCache(ref, original.processedFiles)
+    const cached = await readClaudeUsageSourceCache(ref)
+    const sameZone = await scanClaudeUsageFiles(
+      [],
+      cached.sources,
+      undefined,
+      [],
+      cached.verifiedSources
+    )
+    expect(sameZone.processedFiles[0]).toBe(cached.sources[0])
+    vi.stubEnv('TZ', 'UTC')
+    const changedZone = await scanClaudeUsageFiles(
+      [],
+      cached.sources,
+      undefined,
+      [],
+      cached.verifiedSources
+    )
+    expect(days(changedZone)).toEqual([['2026-10-09', 700]])
+
+    await writeFile(file, lines + turn('s', 71, 20).replace('T12:00:', 'T00:30:'))
+    const appended = await scanClaudeUsageFiles(
+      [],
+      cached.sources,
+      undefined,
+      [],
+      cached.verifiedSources
+    )
+    expect(days(appended)).toEqual([['2026-10-09', 720]])
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

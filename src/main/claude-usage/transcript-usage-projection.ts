@@ -91,6 +91,7 @@ export async function projectClaudeUsageScanFile(
   read: ClaudeUsageScanFile,
   worktreeLookup: Map<string, ClaudeUsageWorktreeRef>,
   claimKey: (key: string) => boolean,
+  timeZone: string,
   previous?: ClaudeUsagePersistedFile,
   deferredMaxima?: ReadonlyMap<string, ClaudeUsageTokenTotals>
 ): Promise<ClaudeUsagePersistedFile> {
@@ -182,6 +183,7 @@ export async function projectClaudeUsageScanFile(
       ? { appliedDeferredMaxima: serializeDeferredTokenMaxima(deferredMaxima) }
       : {}),
     projectionVersion: CLAUDE_USAGE_PROJECTION_VERSION,
+    projectionTimeZone: timeZone,
     parseResumeState: read.checkpoint
       ? {
           ...read.checkpoint,

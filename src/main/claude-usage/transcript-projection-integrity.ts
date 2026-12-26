@@ -51,6 +51,10 @@ export function* iterateClaudeUsageProjectionIntegrity(
     file.ownedDedupeKeys.length,
     state.ownedTokenMaxima.length
   ])
+  // Older checkpoints remain readable, but only projections with the current zone can resume.
+  if (file.projectionTimeZone !== undefined) {
+    append(['projection-time-zone', file.projectionTimeZone])
+  }
   for (let index = 0; index < file.ownedDedupeKeys.length; index++) {
     append([file.ownedDedupeKeys[index], state.ownedTokenMaxima[index]])
     if ((index + 1) % CLAUDE_USAGE_VALIDATION_BATCH_ROWS === 0) {
